@@ -77,7 +77,7 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎（完了）
+- どこまで進んだか：基礎・実装（完了）
 - やったこと：
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - **動作**：2026-12-07 08:34 UTC に、画面から「桃太郎の話を3行で教えて」を送信。ログの `Using model:` は `us.amazon.nova-lite-v1:0`。`usage` は入力 11・出力 61 トークン（合計 72）、`stopReason` は `end_turn`。Lambda の `Duration` は 2781 ms（コールドスタートで `Init Duration` 351 ms が加わる）、使用メモリは 128 MB 中 90 MB。
@@ -107,18 +107,42 @@
     - 出力の単価は入力の 4 倍なので、費用は主に出力トークン数で決まる。会話の履歴を全部送る作りだと、会話が長いほど入力が増える
     - Lambda・API Gateway・CloudFront・S3・CloudWatch Logs も、利用量に応じて料金がかかる（この規模では推論と同程度か、それ以下と見込む。単価は未確認なので試算には含めていない）
 - AI ツールを使った箇所と、自分で確かめた範囲：
-  - AI（Claude Code）を使った箇所：ローカル PC への AWS CLI・Terraform のインストール、SSO プロファイルの作成、state 用バケットの作成、`terraform init`・`plan`・`apply` の実行、ログの取得とアカウント ID・メールアドレスの伏せ字化、料金 API での単価の取得、answer.md の下書き
-  - 自分で確かめた範囲：SSO ログインの許可、plan の要約（件数・削除や置き換えの有無・権限）を読んで apply を承認、ブラウザでのログイン・パスワード変更・質問と回答の確認
+  - AI（Claude Code）を使った箇所：ローカル PC への AWS CLI・Terraform のインストール、SSO プロファイルの作成、state 用バケットの作成、`terraform init`・`plan`・`apply` の実行、ログの取得とアカウント ID・メールアドレスの伏せ字化、料金 API での単価の取得、実装の plan・apply・戻し・同じ質問での比較（aws lambda invoke）、answer.md の下書き
+  - 自分で確かめた範囲：SSO ログインの許可、plan の要約（件数・削除や置き換えの有無・権限）を読んで apply を承認、ブラウザでのログイン・パスワード変更・質問と回答の確認。実装で使うモデルを決めた（講義の「指定モデル以外は使わない」との関係を確認したうえで nova-micro を選択）
 - 気づき・疑問：
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：`terraform.tfvars` の `model_id` を `us.amazon.nova-lite-v1:0` → `us.amazon.nova-micro-v1:0` に変更した。理由は、より小さく安いモデルで、回答の質と応答時間がどれだけ変わるかを確かめるため。
+  - 講義スライドには「指定したモデル以外は利用しない」とある一方、problem.md は実装の変更例として nova-micro を挙げているため、problem.md の例に従った。nova-micro は nova-lite より安く、呼び出しも数回に限った。
+- plan の差分（最後の行と、変わるリソース）：`Plan: 0 to add, 1 to change, 0 to destroy.`
+
+```text
+  # aws_lambda_function.chat will be updated in-place
+  ~ resource "aws_lambda_function" "chat" {
+      ~ environment {
+          ~ variables = {
+              ~ "MODEL_ID"                = "us.amazon.nova-lite-v1:0" -> "us.amazon.nova-micro-v1:0"
+                # (1 unchanged element hidden)
+            }
+        }
+    }
+Plan: 0 to add, 1 to change, 0 to destroy.
+```
+
+- 変更の前後の結果（同じ質問での違い）：同じ質問「桃太郎の話を3行で教えて」を、`aws lambda invoke` で各モデル 3 回ずつ送った（1 回目はコールドスタート）。入力はどちらも 11 トークン。
+
+  | モデル | 出力トークン（3 回） | Duration（2・3 回目、ウォーム） | 1 回目（コールド） | 回答の中身 |
+  |---|---|---|---|---|
+  | nova-lite（変更前） | 81 / 55 / 74 | 786 ms / 1010 ms | 3025 ms | 3 文でまとまるが、「父母が旅に出た隙に」「天皇から三つの宝物」など、話の内容に誤りが混じる |
+  | nova-micro（変更後） | 99 / 69 / 76 | 758 ms / 608 ms | 2908 ms | 「桃から犬・猿・キジが現れる」「霊長類の鬼」など、lite よりも誤りが多い。3 行の指定もあまり守られない |
+
+  - 応答時間はほぼ同じで、micro がやや速い。全体の時間は Lambda の起動と通信の時間が大きいため、モデルの差は小さく見えた
+  - 回答の正確さは、どちらも十分ではない（昔話の内容を誤る）。micro のほうが崩れ方が大きい
+  - 単価（Price List API、us-east-1）：micro は入力 $0.000035・出力 $0.00014／1K トークンで、lite の約 6 割。安さと引き換えに質が下がるので、用途次第で選ぶ必要がある
+- 戻し方と、戻した結果：`terraform.tfvars` は Git に入っていないため `git restore` では戻らない。`model_id` を手で `us.amazon.nova-lite-v1:0` に書き戻し、plan（`Plan: 0 to add, 1 to change, 0 to destroy.`、`MODEL_ID` が micro → lite）を確かめてから apply した（`Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`）。戻したあとのログの `Using model:` は `us.amazon.nova-lite-v1:0`。
 
 ### 発展1 の記録
 
