@@ -77,8 +77,8 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎・実装（完了）
-- やったこと：
+- どこまで進んだか：基礎・実装・発展1（完了）。発展2 は期限後に続ける
+- やったこと：Codespaces ではなくローカル PC（Windows）に AWS CLI・Terraform 1.17.2 を入れて実施。基礎（初回デプロイ・動作確認・月額試算）、実装（モデルを nova-lite → nova-micro に変えて比較し、戻した）、発展1（接続先を Gemini API に変更）
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - **動作**：2026-12-07 08:34 UTC に、画面から「桃太郎の話を3行で教えて」を送信。ログの `Using model:` は `us.amazon.nova-lite-v1:0`。`usage` は入力 11・出力 61 トークン（合計 72）、`stopReason` は `end_turn`。Lambda の `Duration` は 2781 ms（コールドスタートで `Init Duration` 351 ms が加わる）、使用メモリは 128 MB 中 90 MB。
   - **公開範囲**：
@@ -107,8 +107,8 @@
     - 出力の単価は入力の 4 倍なので、費用は主に出力トークン数で決まる。会話の履歴を全部送る作りだと、会話が長いほど入力が増える
     - Lambda・API Gateway・CloudFront・S3・CloudWatch Logs も、利用量に応じて料金がかかる（この規模では推論と同程度か、それ以下と見込む。単価は未確認なので試算には含めていない）
 - AI ツールを使った箇所と、自分で確かめた範囲：
-  - AI（Claude Code）を使った箇所：ローカル PC への AWS CLI・Terraform のインストール、SSO プロファイルの作成、state 用バケットの作成、`terraform init`・`plan`・`apply` の実行、ログの取得とアカウント ID・メールアドレスの伏せ字化、料金 API での単価の取得、実装の plan・apply・戻し・同じ質問での比較（aws lambda invoke）、answer.md の下書き
-  - 自分で確かめた範囲：SSO ログインの許可、plan の要約（件数・削除や置き換えの有無・権限）を読んで apply を承認、ブラウザでのログイン・パスワード変更・質問と回答の確認。実装で使うモデルを決めた（講義の「指定モデル以外は使わない」との関係を確認したうえで nova-micro を選択）
+  - AI（Claude Code）を使った箇所：ローカル PC への AWS CLI・Terraform のインストール、SSO プロファイルの作成、state 用バケットの作成、`terraform init`・`plan`・`apply` の実行、ログの取得とアカウント ID・メールアドレスの伏せ字化、料金 API での単価の取得、実装の plan・apply・戻し・同じ質問での比較（aws lambda invoke）、発展1 の index.py・lambda.tf の書き換えと curl での最小リクエスト・シークレット作成・plan・apply、answer.md の下書き
+  - 自分で確かめた範囲：SSO ログインの許可、plan の要約（件数・削除や置き換えの有無・権限）を読んで apply を承認、ブラウザでのログイン・パスワード変更・質問と回答の確認。実装で使うモデルを決めた（講義の「指定モデル以外は使わない」との関係を確認したうえで nova-micro を選択）。発展1 の plan の要約（権限がシークレット 1 件だけに絞られていること、キーが plan に入っていないこと）を読んで apply を承認。Gemini API キーは自分のターミナルで環境変数に設定し、AI には値を見せていない
 - 気づき・疑問：
 
 ### 実装 の記録
@@ -148,12 +148,25 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
-- 接続先と、使ったモデル：
+- 接続先と、使ったモデル：Gemini API（Google AI Studio の API キー、無料枠）、`gemini-3.5-flash-lite`（`terraform.tfvars` の `model_id` で `MODEL_ID` として渡す）
 - API の仕様（認証・リクエストとレスポンスの形）：
-- API キーの渡し方：
-- 観測した失敗と、その原因・修正の根拠：
-- 動作の結果（Lambda のログなど）：
-- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  - 呼び出し先：`POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`
+  - 認証：ヘッダー `x-goog-api-key`（Bedrock は Lambda の実行ロール＝IAM で認証していた）
+  - リクエスト：`{"contents":[{"role":"user"|"model","parts":[{"text":...}]}],"generationConfig":{"maxOutputTokens":512,"temperature":0.7,"topP":0.9}}`。画面とやりとりする履歴の役割 `assistant` は、送るときだけ `model` に変換した
+  - レスポンス：回答は `candidates[0].content.parts[0].text`、終わり方は `finishReason`、トークン数は `usageMetadata`（`promptTokenCount`・`candidatesTokenCount`）
+  - 実装：`index.py` に `invoke_gemini()` を追加し、標準ライブラリ `urllib.request` で呼び出した（追加のパッケージは不要）。HTTP エラーのときは、ステータスと本文の先頭をログに書いて 500 を返す。タイムアウトは API Gateway の上限（29 秒）より短い 25 秒
+- API キーの渡し方：`aws secretsmanager create-secret --name simplechat/gemini-api-key` で Terraform を通さずに保存した（Terraform の変数で渡すと state に平文で残るため）。`lambda.tf` では `data "aws_secretsmanager_secret"` で ARN だけを読み、そのシークレットだけを対象にした `secretsmanager:GetSecretValue` の権限（`aws_iam_role_policy.chat_lambda_gemini_secret`）と、環境変数 `GEMINI_SECRET_ARN` を加えた。Lambda は初回だけキーを読み、グローバル変数で使い回す。キーの値が plan とリポジトリのファイルに含まれていないことを確認した
+  - plan：`Plan: 1 to add, 1 to change, 0 to destroy.`（権限の追加と、`aws_lambda_function.chat` の `source_code_hash`・`MODEL_ID`・`GEMINI_SECRET_ARN` の更新）
+- 観測した失敗と、その原因・修正の根拠：Lambda に組み込む前に `curl` で最小の 1 リクエストを通してから組み込んだため、組み込み後の 401・400・429 などの失敗は起きなかった。
+- 動作の結果（Lambda のログなど）：同じ質問「桃太郎の話を3行で教えて」を 2 回送り、どちらも 200
+
+  | 回 | `Using model:` | 入力／出力トークン | `finishReason` | Duration |
+  |---|---|---|---|---|
+  | 1（コールド） | gemini-3.5-flash-lite | 9 / 77 | STOP | 3189 ms（Init 335 ms） |
+  | 2 | gemini-3.5-flash-lite | 9 / 46 | STOP | 647 ms |
+
+  回答は「桃から生まれた桃太郎が、犬・猿・キジを仲間にして鬼ヶ島へ行き、鬼を退治して宝を持ち帰る」と、話の内容が正しかった（実装で比べた Nova Lite・Micro は内容の誤りが多かった）。応答時間は Nova と同程度。
+- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：提出時点では未実施（発展2 は期限後に続けるため、その前に戻す）
 
 ### 発展2 の記録
 
