@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -168,6 +169,9 @@ def search_graph(query: str) -> dict:
             neighbors = sorted(adjacent[current], key=lambda n: (len(adjacent[n]), n))
             for neighbor in neighbors:
                 if neighbor in visited:
+                    continue
+                # 発展課題: 質問文に出てくる用語ノードだけを経由する（AIE_GRAPH_QUERY_GUIDED=1）
+                if os.getenv("AIE_GRAPH_QUERY_GUIDED") == "1" and nodes[neighbor]["kind"] == "term" and nodes[neighbor]["title"].lower() not in query.lower():
                     continue
                 visited.add(neighbor)
                 route = path + [neighbor]
